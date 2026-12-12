@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { supabase } from '../../supabase'
 import { CARD, INP, LBL } from '../../lib/studentViewShared'
+import { inserir, atualizar, excluirMeta } from '../../lib/alunoDb'
 
 // ── Metas — cores de categoria, sugestões, modal, aba principal e constelação ──
 const CAT_STAR_COLOR = {
@@ -81,11 +82,11 @@ function NovaMetaModal({ studentId, goal, goals, onSave, onClose }) {
       }
     }
     setSaving(true); setSaveError(null)
-    const { error } = await supabase.from('student_goals').insert([{
+    const { error } = await inserir('student_goals', {
       student_id:studentId, title:titulo, description:descricao,
       category:sel?.categoria||'outro', target_value:valor?parseFloat(valor):null,
       target_unit:unidade, deadline:prazo||null, status:'ativa',
-    }])
+    })
     setSaving(false)
     if (error) { setSaveError(error.message); return }
     onSave(); onClose()
@@ -186,17 +187,17 @@ function TabMetas({ studentId, student, goals, onUpdate }) {
 
   const updateStatus = async (goalId, status) => {
     setUpdating(goalId)
-    await supabase.from('student_goals').update({ status, completed_at: status === 'concluida' ? new Date().toISOString() : null }).eq('id', goalId)
+    await atualizar('student_goals', goalId, { status, completed_at: status === 'concluida' ? new Date().toISOString() : null })
     await onUpdate(); setUpdating(null)
   }
   const updateCurrentValue = async (goalId) => {
     const val = parseFloat(progressInput)
     if (isNaN(val)) { setEditingProgress(null); return }
-    await supabase.from('student_goals').update({ current_value: val }).eq('id', goalId)
+    await atualizar('student_goals', goalId, { current_value: val })
     await onUpdate(); setEditingProgress(null); setProgressInput('')
   }
   const deleteGoal = async (goalId) => {
-    await supabase.from('student_goals').delete().eq('id', goalId); await onUpdate()
+    await excluirMeta(goalId); await onUpdate()
   }
   const getAutoProgress = (g) => g.current_value ?? null
 
