@@ -793,6 +793,7 @@ export default function StudentDetail() {
   const [showProgressForm, setShowProgressForm] = useState(false)
   const [saving, setSaving] = useState(false)
   const [shareLink, setShareLink] = useState('')
+  const [parentLink, setParentLink] = useState('')
   const [goals, setGoals] = useState([])
   const [showAddGoal, setShowAddGoal] = useState(false)
   const [savingMeta, setSavingMeta] = useState(false)
@@ -820,8 +821,24 @@ export default function StudentDetail() {
 
   useEffect(() => {
     fetchAll()
-    setShareLink(`${window.location.origin}/view/${studentId}`)
+    carregarLinks()
   }, [studentId])
+
+  const carregarLinks = async () => {
+    const { data } = await supabase.from('students').select('share_token,parent_token').eq('id', studentId).single()
+    if (data?.share_token)  setShareLink(`${window.location.origin}/view/${data.share_token}`)
+    if (data?.parent_token) setParentLink(`${window.location.origin}/parent/${data.parent_token}`)
+  }
+
+  // Gera um novo token (o link antigo deixa de funcionar na hora)
+  const regenerarLink = async (campo) => {
+    if (!window.confirm('O link atual vai parar de funcionar. Gerar um novo?')) return
+    const novo = Array.from(crypto.getRandomValues(new Uint8Array(24)), b => b.toString(16).padStart(2, '0')).join('')
+    const { error } = await supabase.from('students').update({ [campo]: novo }).eq('id', studentId)
+    if (error) { alert('Não foi possível gerar o novo link: ' + error.message); return }
+    await carregarLinks()
+    alert('Novo link gerado. Copie e envie ao aluno.')
+  }
 
   const fetchAll = async () => {
     setLoadingPage(true)
@@ -1059,16 +1076,18 @@ export default function StudentDetail() {
             <div>
               <div style={{ fontSize: 11, color: '#475569', marginBottom: 4 }}>Link do <strong>aluno</strong> — para o atleta ver e registrar o treino:</div>
               <div style={s.shareBox} onClick={() => { navigator.clipboard.writeText(shareLink); alert('Link do aluno copiado!') }}>
-                {shareLink} <span style={{ color: '#34D399', marginLeft: 8, cursor: 'pointer' }}>Copiar</span>
+                {shareLink || 'Carregando…'} <span style={{ color: '#34D399', marginLeft: 8, cursor: 'pointer' }}>Copiar</span>
+                <span onClick={(e) => { e.stopPropagation(); regenerarLink('share_token') }} style={{ color: '#F87171', marginLeft: 12, cursor: 'pointer', fontSize: 11 }}>Gerar novo link</span>
               </div>
             </div>
             {student.age != null && student.age < 18 && (
               <div>
                 <div style={{ fontSize: 11, color: '#475569', marginBottom: 4 }}>Link do <strong>responsável</strong> — para o pai/mãe acompanhar a evolução:</div>
                 <div style={{ ...s.shareBox, borderColor: 'rgba(251,191,36,0.3)', background: 'rgba(251,191,36,0.05)' }}
-                  onClick={() => { navigator.clipboard.writeText(`${window.location.origin}/parent/${studentId}`); alert('Link do responsável copiado!') }}>
-                  {window.location.origin}/parent/{studentId}
+                  onClick={() => { navigator.clipboard.writeText(parentLink); alert('Link do responsável copiado!') }}>
+                  {parentLink || 'Carregando…'}
                   <span style={{ color: '#FBBF24', marginLeft: 8, cursor: 'pointer' }}>Copiar</span>
+                  <span onClick={(e) => { e.stopPropagation(); regenerarLink('parent_token') }} style={{ color: '#F87171', marginLeft: 12, cursor: 'pointer', fontSize: 11 }}>Gerar novo link</span>
                 </div>
               </div>
             )}
