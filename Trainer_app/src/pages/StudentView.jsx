@@ -9,6 +9,7 @@ import { CosmicCSS, StarField } from '../components/backgrounds/CosmicBackground
 import { WorkoutCarousel } from '../components/training/TrainingSession'
 import { StudentCardioTab } from '../components/cardio/CardioTab'
 import { TabMetas } from '../components/goals/GoalsTab'
+import { setAlunoToken, lerTabela, inserir } from '../lib/alunoDb'
 
 // ── Responsividade ────────────────────────────────────────────────────────────
 function useIsMobile() {
@@ -38,7 +39,7 @@ function NovaMedidaModal({ studentId, onSave, onClose }) {
   const save = async () => {
     if (!peso && !cintura && !quadril && !peito && !braco && !coxa && !panturrilha) return
     setSaving(true)
-    await supabase.from('progress_entries').insert([{
+    await inserir('progress_entries', {
       student_id:  studentId,
       date,
       weight:      peso       ? parseFloat(peso)        : null,
@@ -51,7 +52,7 @@ function NovaMedidaModal({ studentId, onSave, onClose }) {
         calf:        panturrilha ? parseFloat(panturrilha) : null,
       },
       notes: notes || null,
-    }])
+    })
     setSaving(false)
     onSave()
     onClose()
@@ -122,7 +123,9 @@ function NovaMedidaModal({ studentId, onSave, onClose }) {
 }
 
 
-export default function StudentView({ studentId }) {
+export default function StudentView({ token }) {
+  const [studentId, setStudentId] = useState(null)
+  setAlunoToken(token)
   const isMobile = useIsMobile()
   const [student,    setStudent]    = useState(null)
   const [activePlan, setActivePlan] = useState(null)
@@ -143,44 +146,45 @@ export default function StudentView({ studentId }) {
   const [openAvalId,      setOpenAvalId]      = useState(null)
 
   useEffect(() => {
-    if (!studentId) return
-    supabase.from('anamnese_public').select('*').eq('student_id', studentId).limit(1)
+    if (!token) return
+    setAlunoToken(token)
+    supabase.rpc('aluno_anamnese', { p_token: token })
       .then(({ data }) => { if (data?.[0]) setAnamData(data[0]) })
-    supabase.from('measure_logs_public').select('*').eq('student_id', studentId).not('medidas','is',null).order('date', { ascending:false })
+    supabase.rpc('aluno_avaliacoes', { p_token: token, p_so_medidas: true })
       .then(({ data }) => setAvaliacoesProf(data || []))
-  }, [studentId])
+    return () => setAlunoToken(null)
+  }, [token])
 
   useEffect(() => {
-    if (!studentId) { setLoading(false); return }
+    if (!token) { setLoading(false); return }
 
     const timeout = setTimeout(() => setLoading(false), 10000)
 
     const load = async () => {
       try {
-        const { data: st } = await supabase
-          .from('students_public').select('*').eq('id', studentId).single()
-        if (st) setStudent(st)
+        const { data: perfil } = await supabase.rpc('aluno_perfil', { p_token: token })
+        const st = perfil?.aluno
+        if (!st) return
+        setStudent(st)
+        setStudentId(st.id)
 
-        const { data: plans } = await supabase
-          .from('workout_plans').select('*')
-          .eq('student_id', studentId).eq('status', 'active')
-          .order('updated_at', { ascending: false }).limit(1)
+        const sid = st.id
+        const { data: planoFull } = await supabase.rpc('aluno_plano', { p_token: token })
+        const { workout_days: daysRaw, ...planoRow } = planoFull || {}
+        const plans = planoFull ? [planoRow] : []
 
-        if (plans?.[0]) {
+        if (plans[0]) {
           setActivePlan(plans[0])
-          const { data: daysData } = await supabase
-            .from('workout_days').select('*, exercises(*)')
-            .eq('plan_id', plans[0].id).order('order_index')
-          if (daysData) setDays(daysData.map(d => ({
+          setDays((daysRaw || []).map(d => ({
             ...d,
             exercises: (d.exercises || []).sort((a, b) => a.order_index - b.order_index),
           })))
         }
 
         const results = await Promise.allSettled([
-          supabase.from('progress_entries').select('*').eq('student_id', studentId).order('date', { ascending: false }).limit(10),
-          supabase.from('student_goals').select('*').eq('student_id', studentId).order('created_at', { ascending: false }),
-          supabase.from('cardio_sessions').select('*').eq('student_id', studentId).order('date', { ascending: false }).limit(120),
+          lerTabela(sid, 'progress_entries', 10),
+          lerTabela(sid, 'student_goals', 500),
+          lerTabela(sid, 'cardio_sessions', 120),
         ])
         const [prR, gsR, csR] = results
         if (prR.status === 'fulfilled' && prR.value.data) setProgress(prR.value.data)
@@ -189,10 +193,9 @@ export default function StudentView({ studentId }) {
 
         // Check if already confirmed today
         const todayStr = today()
-        const { data: logsToday } = await supabase
-          .from('exercise_logs').select('id, day_id')
-          .eq('student_id', studentId).eq('date', todayStr)
-        if (logsToday?.length) setConfirmedToday(true)
+        const { data: logsRecentes } = await lerTabela(sid, 'exercise_logs', 400)
+        const logsToday = (logsRecentes || []).filter(l => l.date === todayStr)
+        if (logsToday.length) setConfirmedToday(true)
 
         // Find missed days this week (days that had workouts but no log)
         const JS_TO_DIA = ['Dom','Seg','Ter','Qua','Qui','Sex','Sáb']
@@ -201,19 +204,15 @@ export default function StudentView({ studentId }) {
         weekStart.setDate(now.getDate() - ((now.getDay() + 6) % 7))
         weekStart.setHours(0,0,0,0)
 
-        const { data: weekLogs } = await supabase
-          .from('exercise_logs').select('date, day_id')
-          .eq('student_id', studentId)
-          .gte('date', weekStart.toISOString().slice(0,10))
+        const weekStartStr = weekStart.toISOString().slice(0,10)
+        const weekLogs = (logsRecentes || []).filter(l => l.date >= weekStartStr)
         const loggedDayIds = new Set((weekLogs||[]).map(l => l.day_id).filter(Boolean))
         const loggedDates  = new Set((weekLogs||[]).map(l => l.date))
 
         // days é populado do plano ativo buscado acima
         // Precisamos aguardar o state ser setado, então fazemos direto aqui
-        if (plans?.[0]) {
-          const { data: daysData2 } = await supabase
-            .from('workout_days').select('*, exercises(*)')
-            .eq('plan_id', plans[0].id).order('order_index')
+        if (plans[0]) {
+          const daysData2 = daysRaw || []
 
           if (daysData2) {
             const missed = []
@@ -257,7 +256,7 @@ export default function StudentView({ studentId }) {
       }
     }
     load()
-  }, [studentId])
+  }, [token])
 
   if (loading) return (
     <div style={{ minHeight: '100vh', background: '#080B12', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#34D399', fontSize: 18, fontFamily: 'system-ui,sans-serif' }}>
@@ -267,7 +266,7 @@ export default function StudentView({ studentId }) {
 
   if (!student) return (
     <div style={{ minHeight: '100vh', background: '#080B12', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#64748B' }}>
-      Aluno não encontrado.
+      Link inválido ou expirado. Peça um novo link ao seu professor.
     </div>
   )
 
@@ -279,7 +278,7 @@ export default function StudentView({ studentId }) {
     if (!overrideDay && (confirmedToday || confirming || !day)) return
     setConfirming(true)
     const isMakeup = !!overrideDay
-    const { error } = await supabase.from('exercise_logs').insert({
+    const { error } = await inserir('exercise_logs', {
       student_id:    studentId,
       exercise_id:   targetDay?.exercises?.[0]?.id || null,
       date:          today(),
@@ -384,8 +383,7 @@ export default function StudentView({ studentId }) {
             student={student}
             goals={goals}
             onUpdate={async () => {
-              const { data: gs } = await supabase.from('student_goals').select('*')
-                .eq('student_id', studentId).order('created_at', { ascending: false })
+              const { data: gs } = await lerTabela(studentId, 'student_goals', 500)
               if (gs) setGoals(gs)
             }}
           />
@@ -419,8 +417,7 @@ export default function StudentView({ studentId }) {
               sessions={cardio}
               simplified={(parseInt(student?.age)||0) >= 13 && (parseInt(student?.age)||0) <= 17}
               onNewSession={async () => {
-                const { data: cs } = await supabase.from('cardio_sessions').select('*')
-                  .eq('student_id', studentId).order('date', { ascending: false }).limit(120)
+                const { data: cs } = await lerTabela(studentId, 'cardio_sessions', 120)
                 if (cs) setCardio(cs)
               }}
             />
@@ -434,8 +431,7 @@ export default function StudentView({ studentId }) {
               <NovaMedidaModal
                 studentId={studentId}
                 onSave={async () => {
-                  const { data: pr } = await supabase.from('progress_entries').select('*')
-                    .eq('student_id', studentId).order('date', { ascending: false }).limit(10)
+                  const { data: pr } = await lerTabela(studentId, 'progress_entries', 10)
                   if (pr) setProgress(pr)
                 }}
                 onClose={() => setShowMedidaModal(false)}
