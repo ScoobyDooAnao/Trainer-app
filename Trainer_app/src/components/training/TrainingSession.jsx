@@ -3,6 +3,7 @@ import { supabase } from '../../supabase'
 import { today, DAY_COLORS } from '../../lib/studentViewShared'
 import { Toast } from '../shared/Toast'
 import { CosmicCSS, StarField } from '../backgrounds/CosmicBackground'
+import { lerTabela, inserir, atualizar } from '../../lib/alunoDb'
 
 // ── Constantes ────────────────────────────────────────────────────────────────
 const TYPE_COLORS = {
@@ -113,8 +114,9 @@ function TrainingSessionView({ day, studentId, dayColor, onClose, onConfirm, con
   useEffect(() => {
     const exIds = (day.exercises || []).map(e => e.id)
     if (!exIds.length) { setLoading(false); return }
-    supabase.from('exercise_logs').select('*').eq('student_id', studentId).in('exercise_id', exIds).order('date', { ascending:false })
-      .then(({ data }) => {
+    lerTabela(studentId, 'exercise_logs', 2000)
+      .then(({ data: todos }) => {
+        const data = (todos || []).filter(l => exIds.includes(l.exercise_id))
         const map = {}
         ;(day.exercises || []).forEach(ex => {
           const logs = (data || []).filter(l => l.exercise_id === ex.id)
@@ -139,9 +141,9 @@ function TrainingSessionView({ day, studentId, dayColor, onClose, onConfirm, con
       const payload = { student_id: studentId, exercise_id: exId, date: today(),
         sets: entry.sets.map(s => ({ set:s.set, weight:s.weight||null, reps:s.reps||null, rir: s.rir!=='' && s.rir!=null ? +s.rir : null })) }
       if (entry.todayLogId) {
-        await supabase.from('exercise_logs').update({ sets: payload.sets }).eq('id', entry.todayLogId)
+        await atualizar('exercise_logs', entry.todayLogId, { sets: payload.sets })
       } else {
-        const { data } = await supabase.from('exercise_logs').insert(payload).select().single()
+        const { data } = await inserir('exercise_logs', payload)
         if (data) setLogsByEx(p => ({ ...p, [exId]: { ...p[exId], todayLogId: data.id } }))
       }
     }, 500)
@@ -226,10 +228,8 @@ function ExerciseLogRow({ ex, studentId, dayColor, isMobile }) {
 
   useEffect(() => {
     if (!open || lastLog !== null) return
-    supabase.from('exercise_logs')
-      .select('*').eq('student_id', studentId).eq('exercise_id', ex.id)
-      .order('date', { ascending: false }).limit(1).single()
-      .then(({ data }) => setLastLog(data || false))
+    lerTabela(studentId, 'exercise_logs', 1, { exerciseId: ex.id })
+      .then(({ data }) => setLastLog(data?.[0] || false))
   }, [open])
 
   const updateSet = (idx, field, val) =>
@@ -239,7 +239,7 @@ function ExerciseLogRow({ ex, studentId, dayColor, isMobile }) {
     const filled = sets.filter(s => s.weight !== '' || s.reps !== '')
     if (!filled.length) return
     setSaving(true)
-    const { error } = await supabase.from('exercise_logs').insert({
+    const { error } = await inserir('exercise_logs', {
       student_id: studentId, exercise_id: ex.id, date: today(),
       sets: sets.map(s => ({ set: s.set, weight: s.weight || null, reps: s.reps || null, rir: s.rir !== '' && s.rir != null ? +s.rir : null })),
     })
@@ -424,7 +424,7 @@ function FeedbackModal({ studentId, onConfirm, onClose, confirming }) {
 
   const salvar = async () => {
     setSaving(true)
-    await supabase.from('student_feedbacks').insert({
+    await inserir('student_feedbacks', {
       student_id: studentId, date: today(),
       esforco, dor: dor === 'sim', dor_regiao: dor === 'sim' ? (dorRegiao || null) : null, energia,
     })
