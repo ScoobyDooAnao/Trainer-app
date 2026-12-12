@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { supabase } from '../../supabase'
 import { today, CARD, INP, LBL } from '../../lib/studentViewShared'
+import { inserir } from '../../lib/alunoDb'
 
 // ── Cárdio — modais de registro, prescrição e aba principal do aluno ───────────
 // ── Cárdio + Metas components ───────────────────────────────────────────────────
@@ -109,7 +110,7 @@ function SvCardioModal({ studentId, onSave, onClose }) {
     const payload = { student_id:studentId, type, date, duration_minutes:+dur||null,
       distance_km:+dist||null, avg_hr:+hr||null, pse:+pse||null, notes:notes||null,
       ...(info?.isHIIT ? {work_seconds:+ws,rest_seconds:+rs,rounds:+rds} : {}) }
-    await supabase.from('cardio_sessions').insert([payload])
+    await inserir('cardio_sessions', payload)
     setSaving(false); onSave(); onClose()
   }
 
@@ -205,12 +206,12 @@ function CardioSimplificadoModal({ studentId, onSave, onClose }) {
 
   const save = async () => {
     setSaving(true)
-    await supabase.from('cardio_sessions').insert([{
+    await inserir('cardio_sessions', {
       student_id: studentId, date, type: tipo,
       duration_minutes: +duracao || null,
       distance_km: +distancia || null,
       pse: +pse, notes,
-    }])
+    })
     setSaving(false)
     onSave()
     onClose()
