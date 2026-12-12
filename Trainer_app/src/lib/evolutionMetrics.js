@@ -1,5 +1,6 @@
 import { supabase } from '../supabase'
 import { calcFinal } from './anthropometry'
+import { getAlunoToken, lerTabela } from './alunoDb'
 
 // ── Objetivo geral → grupo de gráficos ───────────────────────────────────────
 export function goalGroup(goal) {
@@ -51,8 +52,19 @@ export function circValue(medidas, key) {
 
 // ── Busca de dados (aluno usa as views públicas; professor, as tabelas) ──────
 export async function fetchEvolutionData(studentId, { publicMode = false, needLogs = false } = {}) {
-  const tbl = publicMode ? 'measure_logs_public' : 'measure_logs'
-  const { data: measures } = await supabase.from(tbl).select('*').eq('student_id', studentId).order('date', { ascending: true })
+  if (publicMode) {
+    // Link do aluno: tudo via funções do banco, pelo token
+    const { data: ms } = await supabase.rpc('aluno_avaliacoes', { p_token: getAlunoToken(), p_so_medidas: false })
+    const measures = (ms || []).slice().sort((a, b) => String(a.date).localeCompare(String(b.date)))
+    let logs = [], exercises = {}
+    if (needLogs) {
+      const { data: l } = await lerTabela(studentId, 'exercise_logs', 3000)
+      logs = (l || []).slice().reverse()
+      logs.forEach(x => { if (x.exercises?.id) exercises[x.exercises.id] = x.exercises })
+    }
+    return { measures, logs, exercises }
+  }
+  const { data: measures } = await supabase.from('measure_logs').select('*').eq('student_id', studentId).order('date', { ascending: true })
   let logs = [], exercises = {}
   if (needLogs) {
     const { data: l } = await supabase.from('exercise_logs').select('exercise_id,date,sets').eq('student_id', studentId).order('date', { ascending: true })
