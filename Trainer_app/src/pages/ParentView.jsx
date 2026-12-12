@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { supabase } from '../supabase'
+import { setAlunoToken, lerTabela } from '../lib/alunoDb'
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 const calcAge = s => s?.birth_date
@@ -503,7 +504,7 @@ function GoalRow({goal}){
 }
 
 // ── Main ──────────────────────────────────────────────────────────────────────
-export default function ParentView({studentId}){
+export default function ParentView({token}){
   const [loading,setLoading]=useState(true)
   const [error,setError]=useState(null)
   const [student,setStudent]=useState(null)
@@ -518,32 +519,30 @@ export default function ParentView({studentId}){
   useEffect(()=>{
     const load=async()=>{
       try{
-        const {data:st,error:e}=await supabase.from('students_public')
-          .select('id,name,age,weight,height,goal,level,sport,sport_position,experience_years,guardian_name,teacher_id,birth_date,parent_message,parent_message_date')
-          .eq('id',studentId).single()
-        if(e||!st){setError('Aluno não encontrado.');setLoading(false);return}
+        setAlunoToken(token)
+        const {data:perfil,error:e}=await supabase.rpc('aluno_perfil',{p_token:token})
+        const st=perfil?.aluno
+        if(e||!st){setError('Link inválido ou expirado. Peça um novo link ao professor.');setLoading(false);return}
         setStudent(st)
-        const [tR,plR,gsR,lR,cR,pR,exR]=await Promise.all([
-          supabase.from('teacher_profiles').select('display_name,emoji,cref,whatsapp').eq('id',st.teacher_id).single(),
-          supabase.from('workout_plans').select('*,workout_days(*,exercises(*))').eq('student_id',studentId).eq('status','active').order('updated_at',{ascending:false}).limit(1),
-          supabase.from('student_goals').select('*').eq('student_id',studentId).order('created_at',{ascending:false}),
-          supabase.from('exercise_logs').select('date').eq('student_id',studentId).order('date',{ascending:false}).limit(300),
-          supabase.from('cardio_sessions').select('date,duration_minutes,type,pse').eq('student_id',studentId).order('date',{ascending:false}).limit(120),
-          supabase.from('progress_entries').select('date,weight').eq('student_id',studentId).order('date',{ascending:false}).limit(20),
-          supabase.from('exercise_logs').select('*,exercises(name)').eq('student_id',studentId).order('date',{ascending:false}).limit(200),
+        if(perfil.professor) setTeacher(perfil.professor)
+        const [plR,gsR,lR,cR,pR]=await Promise.all([
+          supabase.rpc('aluno_plano',{p_token:token}),
+          lerTabela(st.id,'student_goals',500),
+          lerTabela(st.id,'exercise_logs',300),
+          lerTabela(st.id,'cardio_sessions',120),
+          lerTabela(st.id,'progress_entries',20),
         ])
-        if(tR.data)  setTeacher(tR.data)
-        if(plR.data?.[0]) setPlan(plR.data[0])
+        if(plR.data) setPlan(plR.data)
         if(gsR.data) setGoals(gsR.data)
-        if(lR.data)  setLogs(lR.data)
+        if(lR.data){ setLogs(lR.data); setExLogs(lR.data.slice(0,200)) }
         if(cR.data)  setCardio(cR.data)
         if(pR.data)  setProgress(pR.data)
-        if(exR.data) setExLogs(exR.data)
       }catch(err){setError('Erro ao carregar. Tente novamente.')}
       finally{setLoading(false)}
     }
     load()
-  },[studentId])
+    return ()=>setAlunoToken(null)
+  },[token])
 
   if(loading) return(
     <div className="pv" style={{display:'flex',alignItems:'center',justifyContent:'center',height:'100vh',flexDirection:'column',gap:16}}>
