@@ -18,12 +18,12 @@ function AnamnesePublicaRoute() {
   return <AnamnesePublica token={token} />
 }
 function StudentViewRoute() {
-  const { studentId } = useParams()
-  return <StudentView studentId={studentId} />
+  const { token } = useParams()
+  return <StudentView token={token} />
 }
 function ParentViewRoute() {
-  const { studentId } = useParams()
-  return <ParentView studentId={studentId} />
+  const { token } = useParams()
+  return <ParentView token={token} />
 }
 
 function Loading() {
@@ -63,8 +63,8 @@ export default function App() {
       <Routes>
         {/* ── Rotas públicas — resolvidas ANTES de qualquer sessão/loading ── */}
         <Route path="/novo/:token" element={<AnamnesePublicaRoute />} />
-        <Route path="/view/:studentId" element={<StudentViewRoute />} />
-        <Route path="/parent/:studentId" element={<ParentViewRoute />} />
+        <Route path="/view/:token" element={<StudentViewRoute />} />
+        <Route path="/parent/:token" element={<ParentViewRoute />} />
 
         {/* ── Rotas autenticadas ── */}
         <Route path="/dashboard" element={
